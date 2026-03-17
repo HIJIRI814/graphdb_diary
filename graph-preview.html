@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Graph Preview — output.nt</title>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body { font-family: sans-serif; background: #1a1a2e; color: #eee; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    header { padding: 12px 20px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 16px; }
+    header h1 { font-size: 1rem; font-weight: 600; }
+    .legend { display: flex; gap: 12px; margin-left: auto; font-size: 0.8rem; }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; }
+    #network { flex: 1; min-height: 0; overflow: hidden; }
+    #tooltip {
+      position: fixed; display: none; background: #0f3460; border: 1px solid #533483;
+      border-radius: 8px; padding: 12px 16px; max-width: 320px; font-size: 0.8rem;
+      line-height: 1.6; z-index: 100; pointer-events: none;
+    }
+    #tooltip h3 { font-size: 0.9rem; margin-bottom: 6px; color: #e94560; }
+    #tooltip .meta { color: #aaa; font-size: 0.75rem; margin-bottom: 6px; }
+    #tooltip .content { white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>output.nt — グラフビュー</h1>
+  <div class="legend">
+    <div class="legend-item"><div class="dot" style="background:#e94560"></div>Entry</div>
+    <div class="legend-item"><div class="dot" style="background:#533483"></div>Tag</div>
+    <div class="legend-item"><span style="color:#aaa">─── tagged</span></div>
+  </div>
+</header>
+<div id="network"></div>
+<div id="tooltip"></div>
+
+<script>
+// ── Embedded data parsed from output.nt ───────────────────────────────────────
+const entries = [
+  {
+    id: "0d51171b-63cf-484f-844f-378b20e2ab5d",
+    title: "新しいプロジェクト始動",
+    mood: "great",
+    date: "2026-03-01",
+    content: "今日から新しい個人プロジェクトを始めた。グラフDBを使った日記アプリで、Neo4jとFastAPIを組み合わせる構成にした。\n\n最初はどこから手をつけていいか迷ったけど、まずはデータモデルから設計することにした。エントリ同士をタグでつなぐ発想がおもしろいと思う。グラフDBらしい使い方ができるか楽しみ。",
+    tags: ["neo4j", "プログラミング", "個人開発"],
+  },
+  {
+    id: "6d340b5e-7fe0-4775-913c-7610026fb268",
+    title: "Dockerのボリューム設定でハマった",
+    mood: "bad",
+    date: "2026-03-03",
+    content: "フロントエンドのホットリロードがDockerで全然動かなくて3時間溶けた。\n\n原因はmacOSのDockerがinotifyに対応していないこと。`usePolling: true` をvite.configに追加したら一発で解決した。node_modulesをanonymous volumeで守るのも忘れてたのが痛かった。\n\nこういう地味なハマりが一番時間を食う。でも解決できたのでよし。",
+    tags: ["docker", "トラブルシューティング", "プログラミング"],
+  },
+  {
+    id: "06a525df-33f8-493d-b767-bd9dbd3bfc04",
+    title: "近所の公園でランニング再開",
+    mood: "good",
+    date: "2026-03-05",
+    content: "久しぶりに走った。3ヶ月ぶりくらい。\n\n最初の1kmはきつかったけど、そのあとはリズムに乗れた。桜のつぼみがちらほら見えてきた。あと2週間くらいで咲きそう。\n\n帰ってきてプロテイン飲んで、シャワー浴びたらすごく気分がよかった。週3くらいで続けたい。",
+    tags: ["ランニング", "健康", "公園"],
+  },
+  {
+    id: "32056a6b-caec-40c2-ba18-3a1a0f560414",
+    title: "Cypherクエリが思ったより楽しい",
+    mood: "great",
+    date: "2026-03-07",
+    content: "Neo4jのCypherをちゃんと勉強した。\n\nグラフ探索のクエリがSQLと全然違う発想で新鮮。`MATCH (a)-[:TAGGED]->(t)<-[:TAGGED]-(b)` みたいにパターンで書くのが直感的で好き。\n\n関連エントリを取得する機能を実装できた。タグを共有しているエントリを辿れるのがグラフDBっぽくて気に入っている。",
+    tags: ["neo4j", "プログラミング", "学習"],
+  },
+  {
+    id: "100e6115-c250-497a-8839-04a5befb8138",
+    title: "読書：「Clean Architecture」読了",
+    mood: "good",
+    date: "2026-03-09",
+    content: "ずっと積んでいたClean Architectureをやっと読み終えた。\n\n依存関係のルールと、ユースケース層をフレームワークから独立させる考え方が腑に落ちた。今作っている日記アプリに全部適用するのは大げさだけど、ルーターとDBアクセスの分離あたりは意識してみようと思う。\n\n次はDDD本を読む予定。",
+    tags: ["学習", "設計", "読書"],
+  },
+  {
+    id: "59bbaf8c-d348-4f82-9336-8164fbf23ce1",
+    title: "雨の日の在宅ワーク",
+    mood: "neutral",
+    date: "2026-03-10",
+    content: "一日中雨だった。外に出る気にならず、ひたすら家で作業した。\n\n集中できた反面、体を動かしていないので夕方から少し頭が重い。こういう日はポモドーロタイマーを使うと気分が切り替わっていい感じ。\n\n夜はお気に入りのラーメン屋をデリバリーで頼んだ。",
+    tags: ["在宅", "日常"],
+  },
+  {
+    id: "9ddd27cf-1f48-4d8f-8350-56eccc5f7527",
+    title: "10kmランニング達成",
+    mood: "great",
+    date: "2026-03-12",
+    content: "今週3回目のランニング。今日は思い切って10km走ってみた。\n\n後半の7km以降がきつかったけど、なんとか完走。タイムは1時間5分くらい。まずまず。\n\n続けていると確実に体が変わる感覚がある。来月はハーフマラソンにエントリーしてみようかな。",
+    tags: ["ランニング", "健康"],
+  },
+  {
+    id: "23531704-25dd-471e-acd0-7a8aabbf5c28",
+    title: "個人開発の進捗まとめ",
+    mood: "good",
+    date: "2026-03-14",
+    content: "2週間で結構進んだ。フロント・バック・DBが全部動いている状態になった。\n\n今後やりたいこと:\n- タグのグラフ可視化\n- 全文検索の精度改善\n- モバイル対応\n\nグラフDBを実際に使ってみて、関連データを辿る柔軟さがRDBとは全然違うと実感した。次は可視化ライブラリ（vis.jsあたり）を試してみたい。",
+    tags: ["プログラミング", "個人開発", "振り返り"],
+  },
+  {
+    id: "06c51610-2f86-45c9-820d-096c573a9050",
+    title: "友人と花見の下見",
+    mood: "good",
+    date: "2026-03-15",
+    content: "来週の花見に備えて、友人と公園の下見に行った。\n\n桜は7〜8分咲きといったところ。来週末がちょうどピークになりそう。ベンチの場所と、お弁当持ち込みOKかも確認した。準備万端。\n\n帰りにカフェに寄って、今年やりたいことリストを2人で話し合った。ランニング仲間を増やせそうで楽しみ。",
+    tags: ["公園", "友人", "日常"],
+  },
+  {
+    id: "53fa5fa6-7535-4ca7-967b-9bc19d43e17f",
+    title: "設計の本を読み返した",
+    mood: "neutral",
+    date: "2026-03-16",
+    content: "Clean Architectureの気になっていた箇所を読み返した。\n\nエンティティとユースケースの分離がいまいちピンときていなかったけど、具体的なコード例を見ながら整理したら理解できた気がする。\n\n個人開発のコードに少しずつ反映させていく。読書メモをobsidianに整理した。",
+    tags: ["学習", "設計", "読書"],
+  },
+];
+
+const moodColor = { great: "#00d4aa", good: "#4fc3f7", neutral: "#ffd54f", bad: "#ef5350" };
+
+// ── Build vis-network nodes/edges ────────────────────────────────────────────
+const nodes = [];
+const edges = [];
+const tagSet = new Set();
+
+entries.forEach(e => {
+  nodes.push({
+    id: "entry:" + e.id,
+    label: e.title,
+    title: e.title,
+    group: "entry",
+    shape: "dot",
+    size: 18,
+    color: { background: moodColor[e.mood] || "#e94560", border: "#fff", highlight: { background: "#fff" } },
+    font: { color: "#eee", size: 12 },
+    _data: e,
+  });
+  e.tags.forEach(tag => {
+    tagSet.add(tag);
+    edges.push({ from: "entry:" + e.id, to: "tag:" + tag, label: "tagged", color: { color: "#533483", opacity: 0.7 }, font: { color: "#aaa", size: 9 } });
+  });
+});
+
+tagSet.forEach(tag => {
+  nodes.push({
+    id: "tag:" + tag,
+    label: "#" + tag,
+    group: "tag",
+    shape: "ellipse",
+    color: { background: "#533483", border: "#9c88ff", highlight: { background: "#9c88ff" } },
+    font: { color: "#ddd", size: 11 },
+    _data: { tag },
+  });
+});
+
+// ── Render ───────────────────────────────────────────────────────────────────
+const container = document.getElementById("network");
+const data = { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) };
+const options = {
+  physics: {
+    solver: "forceAtlas2Based",
+    forceAtlas2Based: { gravitationalConstant: -60, centralGravity: 0.005, springLength: 120 },
+    stabilization: { iterations: 150 },
+  },
+  interaction: { hover: true, tooltipDelay: 100 },
+  edges: { smooth: { type: "continuous" }, arrows: { to: { enabled: true, scaleFactor: 0.5 } } },
+};
+const network = new vis.Network(container, data, options);
+
+// ── Tooltip ───────────────────────────────────────────────────────────────────
+const tooltip = document.getElementById("tooltip");
+
+network.on("hoverNode", params => {
+  const node = data.nodes.get(params.node);
+  if (!node) return;
+  let html = "";
+  if (node.group === "entry") {
+    const d = node._data;
+    const mood = { great: "😄 great", good: "🙂 good", neutral: "😐 neutral", bad: "😞 bad" }[d.mood] || d.mood;
+    html = `<h3>${d.title}</h3><div class="meta">${d.date} · ${mood}</div><div class="content">${d.content}</div>`;
+  } else {
+    const count = edges.filter(e => e.to === "tag:" + node._data.tag).length;
+    html = `<h3>#${node._data.tag}</h3><div class="meta">${count} 件のエントリ</div>`;
+  }
+  tooltip.innerHTML = html;
+  tooltip.style.display = "block";
+});
+
+network.on("blurNode", () => { tooltip.style.display = "none"; });
+
+document.addEventListener("mousemove", e => {
+  const pad = 16;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + 340 > window.innerWidth) x = e.clientX - 340 - pad;
+  if (y + 260 > window.innerHeight) y = e.clientY - 260 - pad;
+  tooltip.style.left = x + "px";
+  tooltip.style.top = y + "px";
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+services:
+  # ─────────────────────────────────────────
+  # Neo4j (Bolt: 7687 / HTTP: 7474)
+  # ─────────────────────────────────────────
+  neo4j:
+    image: neo4j:5.18-community
+    container_name: neo4j
+    restart: unless-stopped
+    ports:
+      - "7474:7474"   # Neo4j Browser (HTTP)
+      - "7687:7687"   # Bolt protocol
+    environment:
+      NEO4J_AUTH: neo4j/password123
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      NEO4J_dbms_memory_pagecache_size: "512M"
+      NEO4J_dbms_memory_heap_initial__size: "512M"
+      NEO4J_dbms_memory_heap_max__size: "1G"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+      - neo4j_import:/var/lib/neo4j/import
+      - neo4j_plugins:/plugins
+    networks:
+      - graphdb_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7474"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # Ollama (LLM サーバー: port 11434)
+  # モデルは ollama-pull が初回のみ取得する
+  # ─────────────────────────────────────────
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - graphdb_net
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ─────────────────────────────────────────
+  # Ollama モデル取得 — 初回のみ実行
+  # モデルが既にある場合は差分のみ確認して終了
+  # ─────────────────────────────────────────
+  ollama-pull:
+    image: ollama/ollama
+    container_name: ollama-pull
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: pull qwen2.5:7b
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - graphdb_net
+
+  # ─────────────────────────────────────────
+  # FastAPI backend (port 8000)
+  # Hot reload: source is mounted as a volume
+  # ─────────────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: diary-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app  # mount source → uvicorn --reload picks up changes
+    environment:
+      NEO4J_URI: bolt://neo4j:7687   # service name, not localhost
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: password123
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY}
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: qwen2.5:7b
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    networks:
+      - graphdb_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # ─────────────────────────────────────────
+  # Seed — runs once on first `docker compose up`
+  # Skips automatically if data already exists
+  # ─────────────────────────────────────────
+  seed:
+    build: ./backend
+    container_name: diary-seed
+    volumes:
+      - ./backend:/app
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: password123
+    command: python seed.py
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - graphdb_net
+
+  # ─────────────────────────────────────────
+  # React + Vite frontend (port 5173)
+  # Hot reload: source mounted, node_modules kept in anonymous volume
+  # ─────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: diary-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app          # mount source → Vite HMR picks up changes
+      - /app/node_modules        # anonymous volume keeps container's node_modules
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+    networks:
+      - graphdb_net
+
+volumes:
+  neo4j_data:
+  neo4j_logs:
+  neo4j_import:
+  neo4j_plugins:
+  ollama_data:
+
+networks:
+  graphdb_net:
+    driver: bridge
